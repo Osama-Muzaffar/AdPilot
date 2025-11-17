@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <declare-styleable name="AdShimmerView">
+        <attr name="shimmerLayout" format="reference" />
+        <attr name="adLayout" format="reference" />
+    </declare-styleable>
+
+
+    <declare-styleable name="AdBannerShimmerView">
+        <attr name="adType" format="reference" />
+    </declare-styleable>
+</resources>

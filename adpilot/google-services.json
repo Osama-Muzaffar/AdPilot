@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "999462597948",
+    "project_id": "adpilot-1f0e0",
+    "storage_bucket": "adpilot-1f0e0.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:999462597948:android:6efe612bd68bdf6e3b5a39",
+        "android_client_info": {
+          "package_name": "com.ads.sdk.adpilot"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAu14bE_X2-zygrslzbGMt3PSWes4jvrBs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
