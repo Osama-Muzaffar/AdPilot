@@ -1,28 +1,34 @@
 package com.ads.sdk.adpilot
 
-
 import android.app.Activity
 import android.app.Application
+import android.app.Dialog
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.ViewGroup
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.viewbinding.ViewBinding
 import com.google.android.gms.ads.*
 import com.google.android.gms.ads.appopen.AppOpenAd
 import com.google.firebase.analytics.FirebaseAnalytics
 
-
 /**
- * Prefetches App Open Ads.
+ * Prefetches App Open Ads with loading dialog support.
  */
-class AppOpenManager(private val myApplication: Application, private var adUnitId: String) :
-    Application.ActivityLifecycleCallbacks, DefaultLifecycleObserver {
+class AppOpenManager(
+    private val myApplication: Application,
+    private var adUnitId: String,
+    private val isEnableOnResume: Boolean,
+    private val loadingDialogBinding: ViewBinding? = null
+) : Application.ActivityLifecycleCallbacks, DefaultLifecycleObserver {
 
     private var currentActivity: Activity? = null
     private var appOpenAd: AppOpenAd? = null
+    private var loadingDialog: Dialog? = null
 
     private val excludedActivities: MutableSet<Class<*>> = HashSet()
 
@@ -42,167 +48,92 @@ class AppOpenManager(private val myApplication: Application, private var adUnitI
     }
 
     /**
-     * Shows the ad if one isn't already showing.
+     * Shows loading dialog
      */
-    fun showAdIfAvailable() {
-        if (currentActivity != null && excludedActivities.contains(currentActivity!!::class.java)) {
-            Log.d(LOG_TAG, "Ad display is skipped for this activity.")
-            fetchAd()
+    private fun showLoadingDialog(activity: Activity) {
+        if (loadingDialogBinding == null) return
+
+        try {
+            loadingDialog?.dismiss()
+            loadingDialog =
+                Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen).apply {
+                    setContentView(loadingDialogBinding.root)
+                    setCancelable(false)
+                    window?.setLayout(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    show()
+                }
+        } catch (e: Exception) {
+            Log.e(LOG_TAG, "Error showing loading dialog: ${e.message}")
+        }
+    }
+
+    /**
+     * Dismisses loading dialog
+     */
+    private fun dismissLoadingDialog() {
+        try {
+            loadingDialog?.dismiss()
+            loadingDialog = null
+        } catch (e: Exception) {
+            Log.e(LOG_TAG, "Error dismissing loading dialog: ${e.message}")
+        }
+    }
+
+    /**
+     * Load and show ad in one flow
+     */
+    fun loadAndShowAd() {
+        val activity = currentActivity ?: run {
+            Log.d(LOG_TAG, "No current activity available")
             return
         }
 
-        if (isInProgress){
+        if (excludedActivities.contains(activity::class.java)) {
+            Log.d(LOG_TAG, "Ad display is skipped for this activity.")
+            return
+        }
+
+        if (isInProgress) {
             Log.d(LOG_TAG, "Ad display already in progress.")
             return
         }
-        isInProgress=true
-        if (!isShowingAd && isAdAvailable() && !skipNextAd && !InterstitialAdHelper.isDisplayingAd()) {
-            Log.e(LOG_TAG, "Will show ad.")
 
-            val fullScreenContentCallback = object : FullScreenContentCallback() {
-                override fun onAdDismissedFullScreenContent() {
-                    appOpenAd = null
-                    isShowingAd = false
-                    isInProgress = false
-                    fetchAd()
-                }
-
-                override fun onAdFailedToShowFullScreenContent(adError: AdError) {
-                    // Log Firebase event for ad failed to load
-                    isInProgress=false
-                    val params = Bundle().apply {
-                        putString(FirebaseAnalytics.Param.AD_UNIT_NAME, adUnitId)
-                        putString("ad_error_code", adError.code.toString())
-                    }
-                    firebaseAnalytics.logEvent("ad_failed_to_load", params)
-                }
-
-                override fun onAdShowedFullScreenContent() {
-                    isShowingAd = true
-                    isShownAd = true
-
-                    // Log Firebase event for ad impression
-                    val params = Bundle().apply {
-                        putString(FirebaseAnalytics.Param.AD_UNIT_NAME, adUnitId)
-                    }
-                    firebaseAnalytics.logEvent(FirebaseAnalytics.Event.AD_IMPRESSION, params)
-                }
-            }
-
-            appOpenAd?.apply {
-                setOnPaidEventListener { adValue ->
-                    // Log Firebase event for revenue generated by the ad
-                    val adValueInStandardUnits = adValue.valueMicros / 1_000_000.0
-
-                    val revenueParams = Bundle().apply {
-                        putString(FirebaseAnalytics.Param.AD_UNIT_NAME, adUnitId)
-                        putDouble(FirebaseAnalytics.Param.VALUE, adValueInStandardUnits)
-                        putString(FirebaseAnalytics.Param.CURRENCY, adValue.currencyCode)
-                    }
-                    firebaseAnalytics.logEvent("ad_paid_event", revenueParams)
-                }
-                setFullScreenContentCallback(fullScreenContentCallback)
-                show(currentActivity!!)
-            }
-        } else {
-            Log.d(LOG_TAG, "Cannot show ad.")
-            fetchAd()
-        }
-
-        skipNextAd = false
-    }
-
-    /**
-     * Force Show the ad on provided activity if one isn't already showing or already user purchased.
-     */
-    public fun forceShowAdIfAvailable(activity: Activity, adManagerCallback: ()-> Unit) {
-
-
-        if (!isShowingAd && isAdAvailable() && !activity.isFinishing) {
-            Log.e(LOG_TAG, "Will show ad.")
-
-            val fullScreenContentCallback = object : FullScreenContentCallback() {
-                override fun onAdDismissedFullScreenContent() {
-                    appOpenAd = null
-                    isShowingAd = false
-                    fetchAd()
-                    adManagerCallback.invoke()
-
-                }
-
-                override fun onAdFailedToShowFullScreenContent(adError: AdError) {
-                    // Log Firebase event for ad failed to load
-                    val params = Bundle().apply {
-                        putString(FirebaseAnalytics.Param.AD_UNIT_NAME, adUnitId)
-                        putString("ad_error_code", adError.code.toString())
-                    }
-                    firebaseAnalytics.logEvent("ad_failed_to_load", params)
-                    adManagerCallback.invoke()
-
-                }
-
-                override fun onAdShowedFullScreenContent() {
-                    isShowingAd = true
-                    isShownAd = true
-                    adManagerCallback.invoke()
-                    // Log Firebase event for ad impression
-                    val params = Bundle().apply {
-                        putString(FirebaseAnalytics.Param.AD_UNIT_NAME, adUnitId)
-                    }
-                    firebaseAnalytics.logEvent(FirebaseAnalytics.Event.AD_IMPRESSION, params)
-                }
-            }
-
-            appOpenAd?.apply {
-                setOnPaidEventListener { adValue ->
-                    // Log Firebase event for revenue generated by the ad
-                    val adValueInStandardUnits = adValue.valueMicros / 1_000_000.0
-
-                    val revenueParams = Bundle().apply {
-                        putString(FirebaseAnalytics.Param.AD_UNIT_NAME, adUnitId)
-                        putDouble(FirebaseAnalytics.Param.VALUE, adValueInStandardUnits)
-                        putString(FirebaseAnalytics.Param.CURRENCY, adValue.currencyCode)
-                    }
-                    firebaseAnalytics.logEvent("ad_paid_event", revenueParams)
-                }
-                setFullScreenContentCallback(fullScreenContentCallback)
-                show(activity)
-            }
-        } else {
-            adManagerCallback.invoke()
-
-            Log.d(LOG_TAG, "Cannot show ad.")
-            fetchAd()
-        }
-
-        skipNextAd = false
-    }
-
-
-    fun skipNextAd() {
-        skipNextAd = true
-    }
-
-    /**
-     * Request an ad
-     */
-    public fun fetchAd() {
-        if (isAdAvailable()) {
+        if (InterstitialAdHelper.isDisplayingAd()) {
+            Log.d(LOG_TAG, "Interstitial ad is already displaying.")
             return
         }
-        isInProgress=false
+
+        if (skipNextAd) {
+            Log.d(LOG_TAG, "Skipping next ad as requested.")
+            skipNextAd = false
+            return
+        }
+
+        isInProgress = true
+
+        // Show loading dialog
+        showLoadingDialog(activity)
+
         val request = getAdRequest()
-        AppOpenAd.load(myApplication,
+        AppOpenAd.load(
+            myApplication,
             adUnitId,
             request,
             object : AppOpenAd.AppOpenAdLoadCallback() {
                 override fun onAdLoaded(ad: AppOpenAd) {
+                    Log.d(LOG_TAG, "Ad loaded successfully")
                     appOpenAd = ad
-
+                    showLoadedAd(activity)
                 }
 
                 override fun onAdFailedToLoad(loadAdError: LoadAdError) {
-                    Log.e(LOG_TAG, "onAdFailedToLoad: failed to load")
+                    Log.e(LOG_TAG, "onAdFailedToLoad: ${loadAdError.message}")
+
+                    dismissLoadingDialog()
+                    isInProgress = false
 
                     // Log Firebase event for ad failed to load
                     val params = Bundle().apply {
@@ -210,36 +141,119 @@ class AppOpenManager(private val myApplication: Application, private var adUnitI
                         putString("ad_error_code", loadAdError.code.toString())
                     }
                     firebaseAnalytics.logEvent("ad_failed_to_load", params)
-
                 }
-            })
+            }
+        )
     }
 
     /**
-     * Request an ad with a timeout.
-     *
-     * @param adLoadCallback The callback to be invoked when the ad is loaded or fails to load.
-     * @param timeoutMillis The timeout duration in milliseconds. If the ad does not load within this time, it will trigger the onFailedToLoad callback.
+     * Show the loaded ad
      */
-    fun fetchAd(timeoutMillis: Long = 5000) {
-        if (isAdAvailable()) {
-//            adLoadCallback.onAdLoaded()
+    private fun showLoadedAd(activity: Activity) {
+        if (isShowingAd || appOpenAd == null) {
+            dismissLoadingDialog()
+            isInProgress = false
             return
         }
+
+        val fullScreenContentCallback = object : FullScreenContentCallback() {
+            override fun onAdDismissedFullScreenContent() {
+                Log.d(LOG_TAG, "Ad dismissed")
+                appOpenAd = null
+                isShowingAd = false
+                isInProgress = false
+                dismissLoadingDialog()
+            }
+
+            override fun onAdFailedToShowFullScreenContent(adError: AdError) {
+                Log.e(LOG_TAG, "Ad failed to show: ${adError.message}")
+                dismissLoadingDialog()
+                isInProgress = false
+                isShowingAd = false
+
+                // Log Firebase event for ad failed to show
+                val params = Bundle().apply {
+                    putString(FirebaseAnalytics.Param.AD_UNIT_NAME, adUnitId)
+                    putString("ad_error_code", adError.code.toString())
+                }
+                firebaseAnalytics.logEvent("ad_failed_to_show", params)
+            }
+
+            override fun onAdShowedFullScreenContent() {
+                Log.d(LOG_TAG, "Ad showed full screen content")
+                dismissLoadingDialog()
+                isShowingAd = true
+                isShownAd = true
+
+                // Log Firebase event for ad impression
+                val params = Bundle().apply {
+                    putString(FirebaseAnalytics.Param.AD_UNIT_NAME, adUnitId)
+                }
+                firebaseAnalytics.logEvent(FirebaseAnalytics.Event.AD_IMPRESSION, params)
+            }
+        }
+
+        appOpenAd?.apply {
+            setOnPaidEventListener { adValue ->
+                // Log Firebase event for revenue generated by the ad
+                val adValueInStandardUnits = adValue.valueMicros / 1_000_000.0
+
+                val revenueParams = Bundle().apply {
+                    putString(FirebaseAnalytics.Param.AD_UNIT_NAME, adUnitId)
+                    putDouble(FirebaseAnalytics.Param.VALUE, adValueInStandardUnits)
+                    putString(FirebaseAnalytics.Param.CURRENCY, adValue.currencyCode)
+                }
+                firebaseAnalytics.logEvent("ad_paid_event", revenueParams)
+            }
+            setFullScreenContentCallback(fullScreenContentCallback)
+            show(activity)
+        }
+    }
+
+    /**
+     * Load and show ad with timeout
+     */
+    fun loadAndShowAdWithTimeout(timeoutMillis: Long = 5000) {
+        val activity = currentActivity ?: run {
+            Log.d(LOG_TAG, "No current activity available")
+            return
+        }
+
+        if (excludedActivities.contains(activity::class.java)) {
+            Log.d(LOG_TAG, "Ad display is skipped for this activity.")
+            return
+        }
+
+        if (isInProgress) {
+            Log.d(LOG_TAG, "Ad display already in progress.")
+            return
+        }
+
+        if (InterstitialAdHelper.isDisplayingAd()) {
+            Log.d(LOG_TAG, "Interstitial ad is already displaying.")
+            return
+        }
+
+        if (skipNextAd) {
+            Log.d(LOG_TAG, "Skipping next ad as requested.")
+            skipNextAd = false
+            return
+        }
+
+        isInProgress = true
+        showLoadingDialog(activity)
 
         val request = getAdRequest()
         val timeoutHandler = Handler(Looper.getMainLooper())
         var hasTimedOut = false
 
-        // Define the timeout runnable
         val timeoutRunnable = Runnable {
             hasTimedOut = true
-            val loadAdError = LoadAdError(3, "Ad load timed out", "Google", null, null) // Custom error for timeout
-            Log.e(LOG_TAG, "onAdFailedToLoad: timeout after $timeoutMillis ms")
-//            adLoadCallback.onFailedToLoad(loadAdError)
+            dismissLoadingDialog()
+            isInProgress = false
+            Log.e(LOG_TAG, "Ad load timed out after $timeoutMillis ms")
         }
 
-        // Schedule the timeout
         timeoutHandler.postDelayed(timeoutRunnable, timeoutMillis)
 
         AppOpenAd.load(
@@ -249,43 +263,183 @@ class AppOpenManager(private val myApplication: Application, private var adUnitI
             object : AppOpenAd.AppOpenAdLoadCallback() {
                 override fun onAdLoaded(ad: AppOpenAd) {
                     if (!hasTimedOut) {
-                        timeoutHandler.removeCallbacks(timeoutRunnable) // Cancel the timeout
+                        timeoutHandler.removeCallbacks(timeoutRunnable)
                         appOpenAd = ad
-//                        adLoadCallback.onAdLoaded()
+                        showLoadedAd(activity)
                     }
                 }
 
                 override fun onAdFailedToLoad(loadAdError: LoadAdError) {
                     if (!hasTimedOut) {
-                        timeoutHandler.removeCallbacks(timeoutRunnable) // Cancel the timeout
-                        Log.e(LOG_TAG, "onAdFailedToLoad: failed to load")
+                        timeoutHandler.removeCallbacks(timeoutRunnable)
+                        dismissLoadingDialog()
+                        isInProgress = false
+                        Log.e(LOG_TAG, "onAdFailedToLoad: ${loadAdError.message}")
 
-                        // Log Firebase event for ad failed to load
                         val params = Bundle().apply {
                             putString(FirebaseAnalytics.Param.AD_UNIT_NAME, adUnitId)
                             putString("ad_error_code", loadAdError.code.toString())
                         }
                         firebaseAnalytics.logEvent("ad_failed_to_load", params)
-
-//                        adLoadCallback.onFailedToLoad(loadAdError)
                     }
                 }
             }
         )
     }
 
+    /**
+     * Force load and show ad on specific activity
+     */
+    fun forceLoadAndShowAd(activity: Activity, adManagerCallback: () -> Unit) {
+        if (activity.isFinishing) {
+            adManagerCallback.invoke()
+            return
+        }
 
+        if (isInProgress) {
+            Log.d(LOG_TAG, "Ad display already in progress.")
+            adManagerCallback.invoke()
+            return
+        }
+
+        isInProgress = true
+        showLoadingDialog(activity)
+
+        val request = getAdRequest()
+        AppOpenAd.load(
+            myApplication,
+            adUnitId,
+            request,
+            object : AppOpenAd.AppOpenAdLoadCallback() {
+                override fun onAdLoaded(ad: AppOpenAd) {
+                    appOpenAd = ad
+                    showLoadedAdForced(activity, adManagerCallback)
+                }
+
+                override fun onAdFailedToLoad(loadAdError: LoadAdError) {
+                    dismissLoadingDialog()
+                    isInProgress = false
+                    Log.e(LOG_TAG, "onAdFailedToLoad: ${loadAdError.message}")
+
+                    val params = Bundle().apply {
+                        putString(FirebaseAnalytics.Param.AD_UNIT_NAME, adUnitId)
+                        putString("ad_error_code", loadAdError.code.toString())
+                    }
+                    firebaseAnalytics.logEvent("ad_failed_to_load", params)
+                    adManagerCallback.invoke()
+                }
+            }
+        )
+    }
+
+    private fun showLoadedAdForced(activity: Activity, adManagerCallback: () -> Unit) {
+        if (isShowingAd || appOpenAd == null) {
+            dismissLoadingDialog()
+            isInProgress = false
+            adManagerCallback.invoke()
+            return
+        }
+
+        val fullScreenContentCallback = object : FullScreenContentCallback() {
+            override fun onAdDismissedFullScreenContent() {
+                appOpenAd = null
+                isShowingAd = false
+                isInProgress = false
+                dismissLoadingDialog()
+                adManagerCallback.invoke()
+            }
+
+            override fun onAdFailedToShowFullScreenContent(adError: AdError) {
+                dismissLoadingDialog()
+                isInProgress = false
+                isShowingAd = false
+
+                val params = Bundle().apply {
+                    putString(FirebaseAnalytics.Param.AD_UNIT_NAME, adUnitId)
+                    putString("ad_error_code", adError.code.toString())
+                }
+                firebaseAnalytics.logEvent("ad_failed_to_show", params)
+                adManagerCallback.invoke()
+            }
+
+            override fun onAdShowedFullScreenContent() {
+                dismissLoadingDialog()
+                isShowingAd = true
+                isShownAd = true
+
+                val params = Bundle().apply {
+                    putString(FirebaseAnalytics.Param.AD_UNIT_NAME, adUnitId)
+                }
+                firebaseAnalytics.logEvent(FirebaseAnalytics.Event.AD_IMPRESSION, params)
+            }
+        }
+
+        appOpenAd?.apply {
+            setOnPaidEventListener { adValue ->
+                val adValueInStandardUnits = adValue.valueMicros / 1_000_000.0
+
+                val revenueParams = Bundle().apply {
+                    putString(FirebaseAnalytics.Param.AD_UNIT_NAME, adUnitId)
+                    putDouble(FirebaseAnalytics.Param.VALUE, adValueInStandardUnits)
+                    putString(FirebaseAnalytics.Param.CURRENCY, adValue.currencyCode)
+                }
+                firebaseAnalytics.logEvent("ad_paid_event", revenueParams)
+            }
+            setFullScreenContentCallback(fullScreenContentCallback)
+            show(activity)
+        }
+    }
+
+    // Legacy methods for backward compatibility (deprecated)
+    @Deprecated("Use loadAndShowAd() instead")
+    fun showAdIfAvailable() {
+        loadAndShowAd()
+    }
+
+    @Deprecated("Use forceLoadAndShowAd() instead")
+    fun forceShowAdIfAvailable(activity: Activity, adManagerCallback: () -> Unit) {
+        forceLoadAndShowAd(activity, adManagerCallback)
+    }
+
+    fun skipNextAd() {
+        skipNextAd = true
+    }
 
     /**
-     * Creates and returns ad request.
+     * Request an ad (for preloading)
      */
+    fun fetchAd() {
+        if (isAdAvailable()) {
+            return
+        }
+        isInProgress = false
+        val request = getAdRequest()
+        AppOpenAd.load(
+            myApplication,
+            adUnitId,
+            request,
+            object : AppOpenAd.AppOpenAdLoadCallback() {
+                override fun onAdLoaded(ad: AppOpenAd) {
+                    appOpenAd = ad
+                }
+
+                override fun onAdFailedToLoad(loadAdError: LoadAdError) {
+                    Log.e(LOG_TAG, "onAdFailedToLoad: failed to load")
+
+                    val params = Bundle().apply {
+                        putString(FirebaseAnalytics.Param.AD_UNIT_NAME, adUnitId)
+                        putString("ad_error_code", loadAdError.code.toString())
+                    }
+                    firebaseAnalytics.logEvent("ad_failed_to_load", params)
+                }
+            }
+        )
+    }
+
     private fun getAdRequest(): AdRequest {
         return AdRequest.Builder().build()
     }
 
-    /**
-     * Utility method that checks if ad exists and can be shown.
-     */
     fun isAdAvailable(): Boolean {
         return appOpenAd != null
     }
@@ -307,31 +461,24 @@ class AppOpenManager(private val myApplication: Application, private var adUnitI
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
 
     override fun onActivityDestroyed(activity: Activity) {
-        currentActivity = null
+        if (currentActivity == activity) {
+            dismissLoadingDialog()
+            currentActivity = null
+        }
     }
 
-    /**
-     * Adds an activity class to the set of excluded activities.
-     */
     fun disableAppOpenWithActivity(activityClass: Class<*>) {
         excludedActivities.add(activityClass)
     }
 
-    /**
-     * Removes an activity class from the set of excluded activities.
-     */
     fun includeAppOpenActivityForAds(activityClass: Class<*>) {
         excludedActivities.remove(activityClass)
     }
 
     override fun onStart(owner: LifecycleOwner) {
-//        val purchaseProvider = MyBillingUtilsAP.isPurchased
-//        Log.d(LOG_TAG, "purchaseProvider: "+purchaseProvider)
-        Log.d(LOG_TAG, "isShowingAd: "+!isShowingAd)
-//        if (!purchaseProvider && !isShowingAd && AdsRemoteDataConfig.remoteAdDataSettings.app_open_ad.value.equals("on")) {
-        if (!isShowingAd) {
-            showAdIfAvailable()
-            Log.d(LOG_TAG, "onStart")
+        if (!isShowingAd && isEnableOnResume) {
+            loadAndShowAd()
+            Log.d(LOG_TAG, "onStart - loading and showing ad")
         }
     }
 }

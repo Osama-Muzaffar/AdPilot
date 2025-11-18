@@ -8,6 +8,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.ads.sdk.adpilot.InterstitialAdHelper.loadAndShowAdmobInterstitialAd
 import com.ads.sdk.adpilot.databinding.ActivityMainBinding
+import com.ads.sdk.adpilot.databinding.DialogFullscreenLoadingBinding
 
 class MainActivity : AppCompatActivity() {
 
@@ -28,9 +29,14 @@ class MainActivity : AppCompatActivity() {
         appOpenManager =
             AppOpenManager(
                 this.application,
-                "ca-app-pub-3940256099942544/9257395921"
+                "ca-app-pub-3940256099942544/9257395921",
+                false,
+                DialogFullscreenLoadingBinding.inflate(layoutInflater)
             )
 
+        appOpenManager?.forceLoadAndShowAd(this) {
+
+        }
         binding.showInterBtn.setOnClickListener {
             loadAndShowAdmobInterstitialAd(
                 this,
